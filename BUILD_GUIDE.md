@@ -655,7 +655,30 @@ curl http://127.0.0.1:8001/agent/health
 curl -X POST http://127.0.0.1:8001/agent/chat \
   -H "Content-Type: application/json" \
   -d '{"session_id": "test", "message": "有哪些模型"}'
+
+# 6. 浏览器打开聊天页面
+# http://127.0.0.1:8001/
 ```
+
+---
+
+## 更新日志
+
+### v0.2.0 (2026-08-14) — P2 功能 + 聊天页面
+
+**新增功能：**
+- 🎨 **聊天测试页面**：访问 `http://127.0.0.1:8001/` 即可在浏览器中对话，支持快捷指令、Markdown 渲染、会话管理
+- 🧠 **用户偏好记忆**：`set_preference` / `get_preference` 工具，记住默认预算、质量要求、模式偏好，下次对话自动生效
+- 📋 **历史订单查询**：`list_orders` 工具，查看历史订单列表，支持按状态筛选
+- ⚖️ **多方案对比试跑**：`compare_models` 工具，同时试跑多个模型，对比输出效果和能耗
+- 🔄 **异常重试机制**：工具调用失败时自动重试最多 3 次
+- 📦 **批量任务支持**：`analyze_task` 新增 `item_count` 参数，支持"100条评论"这类批量任务
+
+**工具数量：** 6 → 10 个
+
+**新增文件：**
+- `src/greenconcierge/preference.py` — 用户偏好存储（JSON 持久化）
+- `src/greenconcierge/static/index.html` — 聊天测试页面
 
 ---
 

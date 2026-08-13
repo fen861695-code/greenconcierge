@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GreenConcierge - 绿色推理管家</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #f0f7f0;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  .header {
+    background: linear-gradient(135deg, #2d6a4f, #40916c);
+    color: white;
+    padding: 16px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+  }
+  .header h1 { font-size: 18px; font-weight: 600; }
+  .header .subtitle { font-size: 12px; opacity: 0.8; margin-top: 2px; }
+  .header .session-info {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 13px;
+  }
+  .header input {
+    padding: 6px 10px;
+    border: none;
+    border-radius: 6px;
+    font-size: 13px;
+    width: 140px;
+  }
+  .header button {
+    padding: 6px 14px;
+    border: none;
+    border-radius: 6px;
+    background: rgba(255,255,255,0.2);
+    color: white;
+    cursor: pointer;
+    font-size: 13px;
+    transition: background 0.2s;
+  }
+  .header button:hover { background: rgba(255,255,255,0.3); }
+  .chat-container {
+    flex: 1;
+    overflow-y: auto;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .message {
+    max-width: 75%;
+    padding: 12px 16px;
+    border-radius: 12px;
+    line-height: 1.6;
+    font-size: 14px;
+    word-wrap: break-word;
+    animation: fadeIn 0.3s ease;
+  }
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .message.user {
+    align-self: flex-end;
+    background: #2d6a4f;
+    color: white;
+    border-bottom-right-radius: 4px;
+  }
+  .message.assistant {
+    align-self: flex-start;
+    background: white;
+    color: #333;
+    border: 1px solid #d8f3dc;
+    border-bottom-left-radius: 4px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  }
+  .message.assistant h3 { font-size: 15px; margin: 8px 0 4px; color: #2d6a4f; }
+  .message.assistant table {
+    border-collapse: collapse;
+    margin: 8px 0;
+    font-size: 13px;
+    width: 100%;
+  }
+  .message.assistant th, .message.assistant td {
+    border: 1px solid #d8f3dc;
+    padding: 6px 10px;
+    text-align: left;
+  }
+  .message.assistant th { background: #d8f3dc; color: #2d6a4f; }
+  .message.assistant ul, .message.assistant ol { margin: 6px 0 6px 20px; }
+  .message.assistant code {
+    background: #f0f7f0;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  .typing {
+    align-self: flex-start;
+    background: white;
+    padding: 12px 16px;
+    border-radius: 12px;
+    border: 1px solid #d8f3dc;
+    display: flex;
+    gap: 4px;
+  }
+  .typing span {
+    width: 8px;
+    height: 8px;
+    background: #40916c;
+    border-radius: 50%;
+    animation: bounce 1.4s infinite;
+  }
+  .typing span:nth-child(2) { animation-delay: 0.2s; }
+  .typing span:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes bounce {
+    0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+    30% { transform: translateY(-6px); opacity: 1; }
+  }
+  .input-area {
+    padding: 16px 24px;
+    background: white;
+    border-top: 1px solid #d8f3dc;
+    display: flex;
+    gap: 12px;
+  }
+  .input-area textarea {
+    flex: 1;
+    padding: 10px 14px;
+    border: 1px solid #d8f3dc;
+    border-radius: 8px;
+    font-size: 14px;
+    resize: none;
+    height: 44px;
+    font-family: inherit;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  .input-area textarea:focus { border-color: #40916c; }
+  .input-area button {
+    padding: 0 24px;
+    background: #2d6a4f;
+    color: white;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 500;
+    transition: background 0.2s;
+  }
+  .input-area button:hover { background: #1b4332; }
+  .input-area button:disabled { background: #95d5b2; cursor: not-allowed; }
+  .quick-actions {
+    padding: 8px 24px 0;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .quick-actions button {
+    padding: 6px 12px;
+    background: #d8f3dc;
+    color: #2d6a4f;
+    border: none;
+    border-radius: 16px;
+    cursor: pointer;
+    font-size: 12px;
+    transition: background 0.2s;
+  }
+  .quick-actions button:hover { background: #95d5b2; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>🌱 GreenConcierge</h1>
+      <div class="subtitle">绿色推理管家 — 对话式模型推荐与订单管理</div>
+    </div>
+    <div class="session-info">
+      <span>会话:</span>
+      <input type="text" id="sessionId" value="user1">
+      <button onclick="resetSession()">重置对话</button>
+    </div>
+  </div>
+
+  <div class="quick-actions">
+    <button onclick="quickSend('帮我分类100条评论，预算5块钱')">📝 评论分类</button>
+    <button onclick="quickSend('帮我总结一篇5000字的文章')">📋 文章摘要</button>
+    <button onclick="quickSend('写一个Python脚本处理CSV数据')">💻 代码生成</button>
+    <button onclick="quickSend('有哪些可用模型？')">🤖 查看模型</button>
+    <button onclick="quickSend('当前能耗和碳排情况怎么样？')">⚡ 能耗查询</button>
+  </div>
+
+  <div class="chat-container" id="chatContainer">
+    <div class="message assistant">
+      你好！我是 GreenConcierge 绿色推理管家 🌱<br><br>
+      我可以帮你：<br>
+      • 理解任务需求，推荐最合适的模型<br>
+      • 对比价格、能耗、碳排，选择绿色方案<br>
+      • 确认后一键下单，跟踪订单状态<br><br>
+      试试描述你的任务，比如"帮我分类100条评论，预算5块钱"。
+    </div>
+  </div>
+
+  <div class="input-area">
+    <textarea id="messageInput" placeholder="输入消息... (Enter 发送，Shift+Enter 换行)" rows="1"></textarea>
+    <button id="sendBtn" onclick="sendMessage()">发送</button>
+  </div>
+
+<script>
+  const chatContainer = document.getElementById('chatContainer');
+  const messageInput = document.getElementById('messageInput');
+  const sendBtn = document.getElementById('sendBtn');
+  const sessionIdInput = document.getElementById('sessionId');
+
+  messageInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  });
+
+  function quickSend(text) {
+    messageInput.value = text;
+    sendMessage();
+  }
+
+  function addMessage(role, content) {
+    const div = document.createElement('div');
+    div.className = `message ${role}`;
+    div.innerHTML = content;
+    chatContainer.appendChild(div);
+    chatContainer.scrollTop = chatContainer.scrollHeight;
+    return div;
+  }
+
+  function showTyping() {
+    const div = document.createElement('div');
+    div.className = 'typing';
+    div.id = 'typingIndicator';
+    div.innerHTML = '<span></span><span></span><span></span>';
+    chatContainer.appendChild(div);
+    chatContainer.scrollTop = chatContainer.scrollHeight;
+  }
+
+  function hideTyping() {
+    const el = document.getElementById('typingIndicator');
+    if (el) el.remove();
+  }
+
+  // 简单的 Markdown 渲染（表格、标题、列表、粗体、代码）
+  function renderMarkdown(text) {
+    let html = text
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/`(.+?)`/g, '<code>$1</code>')
+      .replace(/^### (.+)$/gm, '<h3>$1</h3>')
+      .replace(/^## (.+)$/gm, '<h3>$1</h3>')
+      .replace(/^- (.+)$/gm, '• $1')
+      .replace(/\n/g, '<br>');
+    return html;
+  }
+
+  async function sendMessage() {
+    const message = messageInput.value.trim();
+    if (!message) return;
+
+    const sessionId = sessionIdInput.value.trim() || 'user1';
+    addMessage('user', message);
+    messageInput.value = '';
+    sendBtn.disabled = true;
+    showTyping();
+
+    try {
+      const resp = await fetch('/agent/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId, message })
+      });
+      const data = await resp.json();
+      hideTyping();
+      addMessage('assistant', renderMarkdown(data.reply));
+    } catch (err) {
+      hideTyping();
+      addMessage('assistant', `❌ 请求失败: ${err.message}<br>请确认 GreenConcierge 服务已启动。`);
+    }
+    sendBtn.disabled = false;
+    messageInput.focus();
+  }
+
+  async function resetSession() {
+    const sessionId = sessionIdInput.value.trim() || 'user1';
+    try {
+      await fetch('/agent/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId })
+      });
+      chatContainer.innerHTML = '';
+      addMessage('assistant', '对话已重置。有什么可以帮你的？');
+    } catch (err) {
+      alert('重置失败: ' + err.message);
+    }
+  }
+
+  messageInput.focus();
+</script>
+</body>
+</html>

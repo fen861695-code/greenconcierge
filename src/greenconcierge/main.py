@@ -7,12 +7,16 @@
     POST /agent/chat    — 发送消息
     POST /agent/reset   — 重置会话
     GET  /agent/health  — 健康检查
+    GET  /              — 聊天测试页面
 """
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .agent import GreenFlexAgent
@@ -26,13 +30,22 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 app = FastAPI(
-    title="GreenFlex Agent",
-    description="绿色推理智能管家 — 对话式模型推荐与订单管理",
+    title="GreenConcierge",
+    description="绿色推理管家 — 对话式模型推荐与订单管理",
     version=__version__,
 )
 
 # 全局 agent 实例
 _agent = GreenFlexAgent()
+
+# 静态文件目录
+_STATIC_DIR = Path(__file__).parent / "static"
+
+
+@app.get("/")
+async def index() -> FileResponse:
+    """聊天测试页面。"""
+    return FileResponse(_STATIC_DIR / "index.html")
 
 
 @app.post("/agent/chat", response_model=ChatResponse)
@@ -63,10 +76,5 @@ async def health() -> HealthResponse:
     )
 
 
-@app.get("/")
-async def root() -> dict:
-    return {
-        "name": "GreenFlex Agent",
-        "version": __version__,
-        "docs": "/docs",
-    }
+# 挂载静态文件（放在最后，避免覆盖 API 路由）
+app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")

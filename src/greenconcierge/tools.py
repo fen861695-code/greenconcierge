@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 
 from .config import settings
+from .preference import PreferenceStore
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,8 @@ class GreenFlexTools:
 
     def __init__(self) -> None:
         self._base_url = settings.greenflex_api_url.rstrip("/")
+        self.preferences = PreferenceStore()
+        self.current_session_id: str = "default"
 
     async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         async with httpx.AsyncClient(timeout=60) as client:
@@ -61,6 +64,7 @@ class GreenFlexTools:
         budget_rmb: float | None = None,
         deadline_hours: float | None = None,
         task_type: str = "auto",
+        item_count: int | None = None,
     ) -> dict[str, Any]:
         """分析用户任务，自动识别任务类型和复杂度，返回 Top3 推荐方案（含价格、能耗、碳排）。"""
         from datetime import datetime, timedelta, timezone
@@ -78,6 +82,8 @@ class GreenFlexTools:
             body["deadline"] = (
                 datetime.now(timezone.utc) + timedelta(hours=deadline_hours)
             ).isoformat()
+        if item_count is not None:
+            body["item_count"] = item_count
 
         result = await self._post("/api/v1/solutions", body)
         if "error" in result:
@@ -172,6 +178,83 @@ class GreenFlexTools:
             "max_output_tokens": max_output_tokens,
         })
 
+    # ---- 用户偏好管理（P2）----
+
+    async def set_preference(
+        self,
+        default_budget_rmb: float | None = None,
+        default_quality: str | None = None,
+        default_mode: str | None = None,
+        default_output_length: str | None = None,
+        auto_confirm: bool | None = None,
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        """设置用户偏好，下次对话自动生效。"""
+        kwargs = {k: v for k, v in {
+            "default_budget_rmb": default_budget_rmb,
+            "default_quality": default_quality,
+            "default_mode": default_mode,
+            "default_output_length": default_output_length,
+            "auto_confirm": auto_confirm,
+            "note": note,
+        }.items() if v is not None}
+        pref = self.preferences.update(self.current_session_id, **kwargs)
+        return {"status": "ok", "preference": pref.to_dict()}
+
+    async def get_preference(self) -> dict[str, Any]:
+        """获取当前用户的偏好设置。"""
+        pref = self.preferences.get(self.current_session_id)
+        return {"preference": pref.to_dict()}
+
+    async def list_orders(self, limit: int = 10, status: str | None = None) -> dict[str, Any]:
+        """列出历史订单。"""
+        params = f"?limit={limit}"
+        if status:
+            params += f"&status={status}"
+        result = await self._get(f"/api/v1/orders{params}")
+        if isinstance(result, list):
+            simplified = [
+                {
+                    "id": o.get("id"),
+                    "status": o.get("status"),
+                    "model_id": o.get("model_id"),
+                    "item_count": o.get("item_count"),
+                    "total_price_rmb": o.get("total_price_rmb"),
+                    "created_at": o.get("created_at"),
+                }
+                for o in result[:limit]
+            ]
+            return {"orders": simplified, "total": len(result)}
+        return result
+
+    async def compare_models(
+        self,
+        model_ids: list[str],
+        prompt: str,
+        max_output_tokens: int = 256,
+    ) -> dict[str, Any]:
+        """同时试跑多个模型，返回对比结果。"""
+        results = []
+        for mid in model_ids:
+            try:
+                r = await self._post("/api/v1/previews", {
+                    "model_id": mid,
+                    "prompt": prompt,
+                    "max_output_tokens": max_output_tokens,
+                })
+                results.append({
+                    "model_id": mid,
+                    "status": "ok",
+                    "output": r.get("output", "")[:500],
+                    "input_tokens": r.get("input_tokens"),
+                    "output_tokens": r.get("output_tokens"),
+                    "latency_ms": r.get("latency_ms"),
+                    "energy_wh": r.get("energy_wh"),
+                })
+            except Exception as e:
+                results.append({"model_id": mid, "status": "error", "error": str(e)})
+        return {"comparison": results, "prompt": prompt[:200]}
+
     # ---- 工具定义（给 LLM 的 function schema）----
 
     def get_tool_definitions(self) -> list[dict[str, Any]]:
@@ -218,6 +301,10 @@ class GreenFlexTools:
                                 "enum": ["auto", "classification", "extraction", "summarization", "analysis", "generation", "code"],
                                 "description": "任务类型，默认 auto 自动检测",
                                 "default": "auto",
+                            },
+                            "item_count": {
+                                "type": "integer",
+                                "description": "批量任务的条目数量，如用户说'100条评论'则填100",
                             },
                         },
                         "required": ["prompt"],
@@ -304,6 +391,66 @@ class GreenFlexTools:
                     },
                 },
             },
+            {
+                "type": "function",
+                "function": {
+                    "name": "set_preference",
+                    "description": "设置用户偏好（默认预算、质量要求、模式等），设置后下次对话自动生效。当用户说'我以后都要高质量'、'默认预算设为10块'时调用。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "default_budget_rmb": {"type": "number", "description": "默认预算（元）"},
+                            "default_quality": {"type": "string", "description": "默认质量要求：economy/standard/high", "enum": ["economy", "standard", "high"]},
+                            "default_mode": {"type": "string", "description": "默认模式：smart/economy/quality", "enum": ["smart", "economy", "quality"]},
+                            "default_output_length": {"type": "string", "description": "默认输出长度：short/medium/long", "enum": ["short", "medium", "long"]},
+                            "auto_confirm": {"type": "boolean", "description": "是否自动确认下单（默认false，不建议开启）"},
+                            "note": {"type": "string", "description": "用户备注"},
+                        },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_preference",
+                    "description": "查看当前用户的偏好设置。当用户问'我的偏好是什么'、'我设置了什么'时调用。",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "list_orders",
+                    "description": "列出历史订单。当用户问'我有哪些订单'、'历史记录'、'之前的任务'时调用。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "limit": {"type": "integer", "description": "返回数量，默认10", "default": 10},
+                            "status": {"type": "string", "description": "按状态筛选：pending/running/completed/failed/cancelled", "enum": ["pending", "running", "completed", "failed", "cancelled"]},
+                        },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "compare_models",
+                    "description": "同时试跑多个模型，对比输出效果和能耗。当用户说'对比一下这几个模型'、'试试哪个效果好'时调用。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "model_ids": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "要对比的模型 ID 列表，如 [\"llama3.2-1b-q4\", \"qwen2.5-7b-q4\"]",
+                            },
+                            "prompt": {"type": "string", "description": "试跑的任务文本"},
+                            "max_output_tokens": {"type": "integer", "description": "最大输出 token 数", "default": 256},
+                        },
+                        "required": ["model_ids", "prompt"],
+                    },
+                },
+            },
         ]
 
     async def execute(self, name: str, arguments: dict[str, Any]) -> str:
@@ -315,6 +462,10 @@ class GreenFlexTools:
             "list_models": self.list_models,
             "get_energy_status": self.get_energy_status,
             "preview_model": self.preview_model,
+            "set_preference": self.set_preference,
+            "get_preference": self.get_preference,
+            "list_orders": self.list_orders,
+            "compare_models": self.compare_models,
         }
         func = tool_map.get(name)
         if not func:

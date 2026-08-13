@@ -1,2 +1,2 @@
-"""GreenFlex Agent — 绿色推理智能管家 (P1: 对话式推荐)."""
-__version__ = "0.1.0"
+"""GreenConcierge — 绿色推理管家 (P2: 对话式推荐 + 偏好记忆 + 批量任务)."""
+__version__ = "0.2.0"

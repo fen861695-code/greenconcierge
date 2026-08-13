@@ -36,6 +36,7 @@ SYSTEM_PROMPT = """你是 GreenFlex 绿色推理管家，帮助用户在本地�
 - **价格单位**：工具返回的价格单位是元，能耗是 Wh，碳排是 g CO2。
 - **信息不足时追问**：如果用户没说清任务内容、预算或时间要求，主动询问。
 - **简洁回复**：不要长篇大论，用列表或表格清晰展示关键信息。
+- **记住用户偏好**：用户表达的偏好（如"我以后都要高质量"、"默认预算10块"）用 set_preference 保存，下次自动生效。用户问"我的偏好"时用 get_preference 查看。
 
 ## 典型对话流程
 1. 用户描述任务 → 调用 analyze_task
@@ -64,6 +65,8 @@ class GreenFlexAgent:
 
     async def chat(self, session_id: str, message: str) -> str:
         """处理用户消息，返回 agent 回复。"""
+        # 设置当前会话 ID（偏好存储用）
+        self.tools.current_session_id = session_id
         # 记录用户消息
         self.memory.add(session_id, "user", message)
 
@@ -108,8 +111,28 @@ class GreenFlexAgent:
                         self.memory.add(session_id, "assistant", reply)
                         return reply
 
-                # 执行工具
-                result = await self.tools.execute(tc.name, tc.arguments)
+                # 执行工具（带重试，最多 3 次）
+                exec_args = dict(tc.arguments)
+                # analyze_task 用用户偏好补全缺失参数
+                if tc.name == "analyze_task":
+                    exec_args = self.tools.preferences.fill_analyze_params(
+                        session_id, exec_args
+                    )
+
+                result = ""
+                for attempt in range(3):
+                    result = await self.tools.execute(tc.name, exec_args)
+                    # 检查是否有错误
+                    try:
+                        result_data = json.loads(result)
+                        if "error" not in result_data:
+                            break
+                        if attempt < 2:
+                            logger.warning("工具 %s 第 %d 次失败，重试中: %s",
+                                           tc.name, attempt + 1, result_data.get("error"))
+                            continue
+                    except json.JSONDecodeError:
+                        break
 
                 # 记录工具结果（必须关联 tool_call_id）
                 self.memory.add(
