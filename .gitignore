@@ -1,0 +1,25 @@
+# 环境变量和密钥
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# 运行时
+*.db
+*.sqlite*
+logs/
+*.log
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+.DS_Store
