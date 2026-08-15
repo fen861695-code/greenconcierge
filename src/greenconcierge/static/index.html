@@ -3,313 +3,433 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>GreenConcierge - 绿色推理管家</title>
+<title>GreenConcierge — 绿色推理管家</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 <style>
+  :root {
+    --bg: #0f1117;
+    --bg-secondary: #1a1d27;
+    --bg-tertiary: #252836;
+    --border: #2e3245;
+    --text: #e4e6f0;
+    --text-muted: #8b8fa3;
+    --accent: #4ade80;
+    --accent-dim: #22c55e20;
+    --accent-glow: #4ade8040;
+    --user-bubble: #2d3a4f;
+    --ai-bubble: #1e2130;
+    --tool-bg: #1a2332;
+    --tool-border: #2a4a3a;
+    --error: #f87171;
+    --thinking: #60a5fa;
+  }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background: #f0f7f0;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    background: var(--bg);
+    color: var(--text);
     height: 100vh;
     display: flex;
-    flex-direction: column;
+    overflow: hidden;
   }
-  .header {
-    background: linear-gradient(135deg, #2d6a4f, #40916c);
-    color: white;
-    padding: 16px 24px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.1);
-  }
-  .header h1 { font-size: 18px; font-weight: 600; }
-  .header .subtitle { font-size: 12px; opacity: 0.8; margin-top: 2px; }
-  .header .session-info {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    font-size: 13px;
-  }
-  .header input {
-    padding: 6px 10px;
-    border: none;
-    border-radius: 6px;
-    font-size: 13px;
-    width: 140px;
-  }
-  .header button {
-    padding: 6px 14px;
-    border: none;
-    border-radius: 6px;
-    background: rgba(255,255,255,0.2);
-    color: white;
-    cursor: pointer;
-    font-size: 13px;
-    transition: background 0.2s;
-  }
-  .header button:hover { background: rgba(255,255,255,0.3); }
-  .chat-container {
-    flex: 1;
-    overflow-y: auto;
-    padding: 24px;
+  .sidebar {
+    width: 260px;
+    background: var(--bg-secondary);
+    border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    flex-shrink: 0;
   }
-  .message {
-    max-width: 75%;
-    padding: 12px 16px;
-    border-radius: 12px;
-    line-height: 1.6;
-    font-size: 14px;
-    word-wrap: break-word;
-    animation: fadeIn 0.3s ease;
+  .sidebar-header { padding: 16px; border-bottom: 1px solid var(--border); }
+  .sidebar-header h1 { font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .sidebar-header h1 .logo { font-size: 20px; }
+  .sidebar-header .subtitle { font-size: 11px; color: var(--text-muted); margin-top: 4px; }
+  .new-chat-btn {
+    margin: 12px; padding: 10px 14px;
+    background: var(--accent-dim); border: 1px solid var(--accent);
+    color: var(--accent); border-radius: 8px; cursor: pointer;
+    font-size: 13px; font-weight: 500; transition: all 0.2s;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
   }
-  @keyframes fadeIn {
-    from { opacity: 0; transform: translateY(8px); }
-    to { opacity: 1; transform: translateY(0); }
+  .new-chat-btn:hover { background: var(--accent); color: #000; }
+  .session-list { flex: 1; overflow-y: auto; padding: 0 8px; }
+  .session-item {
+    padding: 10px 12px; border-radius: 6px; cursor: pointer;
+    font-size: 13px; color: var(--text-muted); margin-bottom: 2px;
+    display: flex; align-items: center; gap: 8px;
+    transition: all 0.15s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .message.user {
-    align-self: flex-end;
-    background: #2d6a4f;
-    color: white;
-    border-bottom-right-radius: 4px;
+  .session-item:hover { background: var(--bg-tertiary); color: var(--text); }
+  .session-item.active { background: var(--bg-tertiary); color: var(--text); }
+  .session-item .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+  .sidebar-footer { padding: 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-muted); }
+  .health-status { display: flex; align-items: center; gap: 6px; }
+  .health-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  .health-dot.degraded { background: #fbbf24; }
+  .health-dot.down { background: var(--error); }
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .chat-header {
+    padding: 14px 20px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
   }
-  .message.assistant {
-    align-self: flex-start;
-    background: white;
-    color: #333;
-    border: 1px solid #d8f3dc;
-    border-bottom-left-radius: 4px;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  .chat-header .title { font-size: 14px; font-weight: 500; }
+  .chat-header .actions { display: flex; gap: 8px; }
+  .icon-btn {
+    padding: 6px 10px; background: transparent; border: 1px solid var(--border);
+    color: var(--text-muted); border-radius: 6px; cursor: pointer;
+    font-size: 12px; transition: all 0.15s;
   }
-  .message.assistant h3 { font-size: 15px; margin: 8px 0 4px; color: #2d6a4f; }
-  .message.assistant table {
-    border-collapse: collapse;
-    margin: 8px 0;
-    font-size: 13px;
-    width: 100%;
+  .icon-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .messages { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+  .message { max-width: 85%; display: flex; flex-direction: column; gap: 6px; }
+  .message.user { align-self: flex-end; align-items: flex-end; }
+  .message.ai { align-self: flex-start; align-items: flex-start; }
+  .message-bubble {
+    padding: 12px 16px; border-radius: 12px;
+    font-size: 14px; line-height: 1.7; word-wrap: break-word;
   }
-  .message.assistant th, .message.assistant td {
-    border: 1px solid #d8f3dc;
-    padding: 6px 10px;
-    text-align: left;
+  .message.user .message-bubble { background: var(--user-bubble); border-bottom-right-radius: 4px; }
+  .message.ai .message-bubble { background: var(--ai-bubble); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+  .message-bubble p { margin-bottom: 8px; }
+  .message-bubble p:last-child { margin-bottom: 0; }
+  .message-bubble ul, .message-bubble ol { margin: 8px 0; padding-left: 20px; }
+  .message-bubble li { margin-bottom: 4px; }
+  .message-bubble code {
+    background: var(--bg-tertiary); padding: 2px 6px; border-radius: 4px;
+    font-size: 13px; font-family: 'Fira Code', 'Consolas', monospace;
   }
-  .message.assistant th { background: #d8f3dc; color: #2d6a4f; }
-  .message.assistant ul, .message.assistant ol { margin: 6px 0 6px 20px; }
-  .message.assistant code {
-    background: #f0f7f0;
-    padding: 2px 6px;
-    border-radius: 4px;
-    font-size: 13px;
+  .message-bubble pre { background: var(--bg); padding: 12px; border-radius: 8px; overflow-x: auto; margin: 8px 0; }
+  .message-bubble pre code { background: none; padding: 0; }
+  .message-bubble table { border-collapse: collapse; margin: 8px 0; width: 100%; }
+  .message-bubble th, .message-bubble td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
+  .message-bubble th { background: var(--bg-tertiary); }
+  .tool-calls { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+  .tool-call {
+    background: var(--tool-bg); border: 1px solid var(--tool-border);
+    border-radius: 8px; padding: 8px 12px;
+    font-size: 12px; font-family: 'Fira Code', 'Consolas', monospace;
   }
-  .typing {
-    align-self: flex-start;
-    background: white;
-    padding: 12px 16px;
-    border-radius: 12px;
-    border: 1px solid #d8f3dc;
-    display: flex;
-    gap: 4px;
+  .tool-call-header { display: flex; align-items: center; gap: 8px; color: var(--accent); font-weight: 500; cursor: pointer; }
+  .tool-call-header .arrow { transition: transform 0.2s; font-size: 10px; }
+  .tool-call.collapsed .arrow { transform: rotate(-90deg); }
+  .tool-call.collapsed .tool-call-body { display: none; }
+  .tool-call-body {
+    margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--tool-border);
+    color: var(--text-muted); max-height: 200px; overflow-y: auto;
+    white-space: pre-wrap; word-break: break-all;
   }
-  .typing span {
-    width: 8px;
-    height: 8px;
-    background: #40916c;
-    border-radius: 50%;
-    animation: bounce 1.4s infinite;
+  .tool-call .status { font-size: 10px; padding: 1px 6px; border-radius: 4px; }
+  .tool-call .status.running { background: var(--thinking); color: #000; }
+  .tool-call .status.done { background: var(--accent); color: #000; }
+  .tool-call .status.error { background: var(--error); color: #000; }
+  .thinking-indicator { display: flex; align-items: center; gap: 6px; color: var(--thinking); font-size: 13px; padding: 8px 0; }
+  .thinking-dots { display: flex; gap: 3px; }
+  .thinking-dots span {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--thinking);
+    animation: bounce 1.4s infinite ease-in-out both;
   }
-  .typing span:nth-child(2) { animation-delay: 0.2s; }
-  .typing span:nth-child(3) { animation-delay: 0.4s; }
-  @keyframes bounce {
-    0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
-    30% { transform: translateY(-6px); opacity: 1; }
+  .thinking-dots span:nth-child(1) { animation-delay: -0.32s; }
+  .thinking-dots span:nth-child(2) { animation-delay: -0.16s; }
+  @keyframes bounce { 0%, 80%, 100% { transform: scale(0); } 40% { transform: scale(1); } }
+  .input-area { padding: 16px 20px; border-top: 1px solid var(--border); background: var(--bg-secondary); }
+  .quick-commands { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+  .quick-cmd {
+    padding: 4px 10px; background: var(--bg-tertiary); border: 1px solid var(--border);
+    color: var(--text-muted); border-radius: 16px; cursor: pointer;
+    font-size: 12px; transition: all 0.15s;
   }
-  .input-area {
-    padding: 16px 24px;
-    background: white;
-    border-top: 1px solid #d8f3dc;
-    display: flex;
-    gap: 12px;
+  .quick-cmd:hover { border-color: var(--accent); color: var(--accent); }
+  .input-row { display: flex; gap: 10px; align-items: flex-end; }
+  .input-row textarea {
+    flex: 1; background: var(--bg-tertiary); border: 1px solid var(--border);
+    color: var(--text); border-radius: 10px; padding: 10px 14px;
+    font-size: 14px; font-family: inherit; resize: none; outline: none;
+    transition: border-color 0.2s; max-height: 120px; min-height: 42px;
   }
-  .input-area textarea {
-    flex: 1;
-    padding: 10px 14px;
-    border: 1px solid #d8f3dc;
-    border-radius: 8px;
-    font-size: 14px;
-    resize: none;
-    height: 44px;
-    font-family: inherit;
-    outline: none;
-    transition: border-color 0.2s;
+  .input-row textarea:focus { border-color: var(--accent); }
+  .send-btn {
+    padding: 10px 20px; background: var(--accent); color: #000;
+    border: none; border-radius: 10px; cursor: pointer;
+    font-size: 14px; font-weight: 600; transition: all 0.2s;
+    height: 42px; flex-shrink: 0;
   }
-  .input-area textarea:focus { border-color: #40916c; }
-  .input-area button {
-    padding: 0 24px;
-    background: #2d6a4f;
-    color: white;
-    border: none;
-    border-radius: 8px;
-    cursor: pointer;
-    font-size: 14px;
-    font-weight: 500;
-    transition: background 0.2s;
+  .send-btn:hover { box-shadow: 0 0 12px var(--accent-glow); }
+  .send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .welcome { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 40px; }
+  .welcome .logo-large { font-size: 48px; margin-bottom: 16px; }
+  .welcome h2 { font-size: 24px; margin-bottom: 8px; }
+  .welcome p { color: var(--text-muted); font-size: 14px; max-width: 400px; line-height: 1.6; }
+  .welcome .feature-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-top: 24px; max-width: 500px; }
+  .welcome .feature-card {
+    background: var(--bg-secondary); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px; text-align: left;
+    cursor: pointer; transition: all 0.2s;
   }
-  .input-area button:hover { background: #1b4332; }
-  .input-area button:disabled { background: #95d5b2; cursor: not-allowed; }
-  .quick-actions {
-    padding: 8px 24px 0;
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
+  .welcome .feature-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+  .welcome .feature-card .icon { font-size: 20px; margin-bottom: 6px; }
+  .welcome .feature-card .name { font-size: 13px; font-weight: 500; }
+  .welcome .feature-card .desc { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+  @media (max-width: 768px) {
+    .sidebar { position: fixed; left: -260px; top: 0; bottom: 0; z-index: 100; transition: left 0.3s; }
+    .sidebar.open { left: 0; }
+    .menu-toggle { display: flex !important; }
   }
-  .quick-actions button {
-    padding: 6px 12px;
-    background: #d8f3dc;
-    color: #2d6a4f;
-    border: none;
-    border-radius: 16px;
-    cursor: pointer;
-    font-size: 12px;
-    transition: background 0.2s;
-  }
-  .quick-actions button:hover { background: #95d5b2; }
+  .menu-toggle { display: none; background: none; border: none; color: var(--text); font-size: 20px; cursor: pointer; }
 </style>
 </head>
 <body>
-  <div class="header">
-    <div>
-      <h1>🌱 GreenConcierge</h1>
-      <div class="subtitle">绿色推理管家 — 对话式模型推荐与订单管理</div>
+
+<div class="sidebar" id="sidebar">
+  <div class="sidebar-header">
+    <h1><span class="logo">🌱</span> GreenConcierge</h1>
+    <div class="subtitle">绿色推理管家 v0.3.0</div>
+  </div>
+  <button class="new-chat-btn" onclick="newSession()">＋ 新建对话</button>
+  <div class="session-list" id="sessionList"></div>
+  <div class="sidebar-footer">
+    <div class="health-status">
+      <span class="health-dot" id="healthDot"></span>
+      <span id="healthText">检查中...</span>
     </div>
-    <div class="session-info">
-      <span>会话:</span>
-      <input type="text" id="sessionId" value="user1">
-      <button onclick="resetSession()">重置对话</button>
+  </div>
+</div>
+
+<div class="main">
+  <div class="chat-header">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <button class="menu-toggle" onclick="toggleSidebar()">☰</button>
+      <span class="title" id="chatTitle">新对话</span>
+    </div>
+    <div class="actions">
+      <button class="icon-btn" onclick="clearSession()">清空对话</button>
     </div>
   </div>
 
-  <div class="quick-actions">
-    <button onclick="quickSend('帮我分类100条评论，预算5块钱')">📝 评论分类</button>
-    <button onclick="quickSend('帮我总结一篇5000字的文章')">📋 文章摘要</button>
-    <button onclick="quickSend('写一个Python脚本处理CSV数据')">💻 代码生成</button>
-    <button onclick="quickSend('有哪些可用模型？')">🤖 查看模型</button>
-    <button onclick="quickSend('当前能耗和碳排情况怎么样？')">⚡ 能耗查询</button>
-  </div>
-
-  <div class="chat-container" id="chatContainer">
-    <div class="message assistant">
-      你好！我是 GreenConcierge 绿色推理管家 🌱<br><br>
-      我可以帮你：<br>
-      • 理解任务需求，推荐最合适的模型<br>
-      • 对比价格、能耗、碳排，选择绿色方案<br>
-      • 确认后一键下单，跟踪订单状态<br><br>
-      试试描述你的任务，比如"帮我分类100条评论，预算5块钱"。
+  <div class="messages" id="messages">
+    <div class="welcome" id="welcome">
+      <div class="logo-large">🌱</div>
+      <h2>GreenConcierge</h2>
+      <p>用自然语言描述你的推理任务，我来帮你选择模型、获取报价、下单执行。支持能耗和碳排透明展示。</p>
+      <div class="feature-grid">
+        <div class="feature-card" onclick="sendQuick('帮我分类100条评论，预算5块钱')">
+          <div class="icon">📝</div><div class="name">文本分类</div><div class="desc">自动识别任务并推荐模型</div>
+        </div>
+        <div class="feature-card" onclick="sendQuick('用Python写一个快速排序')">
+          <div class="icon">💻</div><div class="name">代码生成</div><div class="desc">高质量模型保证代码质量</div>
+        </div>
+        <div class="feature-card" onclick="sendQuick('有哪些模型可用')">
+          <div class="icon">📦</div><div class="name">查看模型</div><div class="desc">浏览所有可用本地模型</div>
+        </div>
+        <div class="feature-card" onclick="sendQuick('我最近花了多少钱')">
+          <div class="icon">📊</div><div class="name">消费统计</div><div class="desc">查看花费、能耗和碳排</div>
+        </div>
+      </div>
     </div>
   </div>
 
   <div class="input-area">
-    <textarea id="messageInput" placeholder="输入消息... (Enter 发送，Shift+Enter 换行)" rows="1"></textarea>
-    <button id="sendBtn" onclick="sendMessage()">发送</button>
+    <div class="quick-commands">
+      <span class="quick-cmd" onclick="sendQuick('帮我分类100条评论')">分类任务</span>
+      <span class="quick-cmd" onclick="sendQuick('对比一下1B和7B模型的效果')">模型对比</span>
+      <span class="quick-cmd" onclick="sendQuick('现在电价和碳排多少')">能耗查询</span>
+      <span class="quick-cmd" onclick="sendQuick('我的偏好是什么')">我的偏好</span>
+    </div>
+    <div class="input-row">
+      <textarea id="userInput" placeholder="输入消息，Enter 发送，Shift+Enter 换行..." rows="1"
+        onkeydown="handleKey(event)" oninput="autoResize(this)"></textarea>
+      <button class="send-btn" id="sendBtn" onclick="sendMessage()">发送</button>
+    </div>
   </div>
+</div>
 
 <script>
-  const chatContainer = document.getElementById('chatContainer');
-  const messageInput = document.getElementById('messageInput');
-  const sendBtn = document.getElementById('sendBtn');
-  const sessionIdInput = document.getElementById('sessionId');
+let currentSession = localStorage.getItem('gc_session') || 'session_' + Date.now();
+let isStreaming = false;
+let sessions = JSON.parse(localStorage.getItem('gc_sessions') || '{}');
 
-  messageInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      sendMessage();
+const TOOL_NAMES = {
+  analyze_task: '分析任务', submit_order: '提交订单', get_order_status: '查询订单',
+  list_models: '模型列表', get_energy_status: '能耗查询', preview_model: '模型试跑',
+  set_preference: '设置偏好', get_preference: '查看偏好', list_orders: '订单历史',
+  cancel_order: '取消订单', get_usage_stats: '消费统计', compare_models: '模型对比',
+};
+
+document.addEventListener('DOMContentLoaded', () => {
+  ensureSession(currentSession);
+  renderSessionList();
+  loadChatHistory();
+  checkHealth();
+  setInterval(checkHealth, 30000);
+});
+
+function ensureSession(id) {
+  if (!sessions[id]) { sessions[id] = { title: '新对话', created: Date.now(), messages: [] }; saveSessions(); }
+}
+function saveSessions() {
+  localStorage.setItem('gc_sessions', JSON.stringify(sessions));
+  localStorage.setItem('gc_session', currentSession);
+}
+
+function newSession() {
+  currentSession = 'session_' + Date.now();
+  ensureSession(currentSession);
+  renderSessionList(); renderMessages();
+  document.getElementById('chatTitle').textContent = '新对话';
+  saveSessions(); closeSidebar();
+}
+function switchSession(id) {
+  currentSession = id; ensureSession(id);
+  renderSessionList(); renderMessages();
+  document.getElementById('chatTitle').textContent = sessions[id].title;
+  saveSessions(); closeSidebar();
+}
+function clearSession() {
+  if (!confirm('确定要清空当前对话吗？')) return;
+  sessions[currentSession].messages = [];
+  sessions[currentSession].title = '新对话';
+  saveSessions(); renderMessages();
+  document.getElementById('chatTitle').textContent = '新对话';
+  fetch('/agent/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: currentSession }) });
+}
+function renderSessionList() {
+  const list = document.getElementById('sessionList');
+  const sorted = Object.entries(sessions).sort((a, b) => b[1].created - a[1].created);
+  list.innerHTML = sorted.map(([id, s]) =>
+    `<div class="session-item ${id === currentSession ? 'active' : ''}" onclick="switchSession('${id}')">
+      <span class="dot"></span><span title="${s.title}">${s.title}</span>
+    </div>`).join('');
+}
+
+function renderMessages() {
+  const container = document.getElementById('messages');
+  const msgs = sessions[currentSession].messages;
+  if (msgs.length === 0) { container.innerHTML = document.getElementById('welcome').outerHTML; return; }
+  container.innerHTML = msgs.map(m => renderMessage(m)).join('');
+  scrollToBottom();
+}
+function renderMessage(m) {
+  if (m.role === 'user') return `<div class="message user"><div class="message-bubble">${escapeHtml(m.content)}</div></div>`;
+  let toolsHtml = '';
+  if (m.tools && m.tools.length > 0) {
+    toolsHtml = '<div class="tool-calls">' + m.tools.map(t => renderToolCall(t)).join('') + '</div>';
+  }
+  let contentHtml = m.content ? marked.parse(m.content) : '';
+  if (m.thinking) {
+    contentHtml = '<div class="thinking-indicator"><div class="thinking-dots"><span></span><span></span><span></span></div> 思考中...</div>' + contentHtml;
+  }
+  return `<div class="message ai">${toolsHtml}<div class="message-bubble">${contentHtml}</div></div>`;
+}
+function renderToolCall(t) {
+  const name = TOOL_NAMES[t.name] || t.name;
+  const statusClass = t.status || 'done';
+  const statusText = { running: '执行中', done: '完成', error: '失败' }[statusClass] || statusClass;
+  let body = '';
+  if (t.arguments) body += `参数: ${JSON.stringify(t.arguments, null, 2)}\n`;
+  if (t.result) body += `结果: ${t.result}`;
+  return `<div class="tool-call ${t.collapsed ? 'collapsed' : ''}" onclick="this.classList.toggle('collapsed')">
+    <div class="tool-call-header"><span class="arrow">▼</span><span>🔧 ${name}</span><span class="status ${statusClass}">${statusText}</span></div>
+    <div class="tool-call-body">${escapeHtml(body)}</div></div>`;
+}
+function escapeHtml(text) { const div = document.createElement('div'); div.textContent = text; return div.innerHTML; }
+function scrollToBottom() { const c = document.getElementById('messages'); c.scrollTop = c.scrollHeight; }
+
+async function sendMessage() {
+  const input = document.getElementById('userInput');
+  const text = input.value.trim();
+  if (!text || isStreaming) return;
+  input.value = ''; autoResize(input);
+  isStreaming = true;
+  document.getElementById('sendBtn').disabled = true;
+  const welcome = document.getElementById('welcome');
+  if (welcome) welcome.remove();
+  const userMsg = { role: 'user', content: text };
+  sessions[currentSession].messages.push(userMsg);
+  if (sessions[currentSession].title === '新对话') {
+    sessions[currentSession].title = text.slice(0, 20);
+    document.getElementById('chatTitle').textContent = sessions[currentSession].title;
+    renderSessionList();
+  }
+  saveSessions(); renderMessages();
+  const aiMsg = { role: 'ai', content: '', tools: [], thinking: true };
+  sessions[currentSession].messages.push(aiMsg);
+  renderMessages();
+  try {
+    const response = await fetch('/agent/chat/stream', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: currentSession, message: text }),
+    });
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        try { const event = JSON.parse(line.slice(6)); handleStreamEvent(event, aiMsg); } catch (e) { console.error('解析事件失败', e); }
+      }
     }
-  });
-
-  function quickSend(text) {
-    messageInput.value = text;
-    sendMessage();
+  } catch (e) {
+    aiMsg.content = `❌ 请求失败: ${e.message}`;
+    aiMsg.thinking = false;
   }
+  aiMsg.thinking = false;
+  saveSessions(); renderMessages();
+  isStreaming = false;
+  document.getElementById('sendBtn').disabled = false;
+}
 
-  function addMessage(role, content) {
-    const div = document.createElement('div');
-    div.className = `message ${role}`;
-    div.innerHTML = content;
-    chatContainer.appendChild(div);
-    chatContainer.scrollTop = chatContainer.scrollHeight;
-    return div;
+function handleStreamEvent(event, aiMsg) {
+  switch (event.type) {
+    case 'thinking': aiMsg.thinking = true; renderMessages(); break;
+    case 'tool_call':
+      aiMsg.tools.push({ name: event.name, arguments: event.arguments, result: '', status: 'running', collapsed: false });
+      aiMsg.thinking = false; renderMessages(); break;
+    case 'tool_result':
+      const lastTool = aiMsg.tools[aiMsg.tools.length - 1];
+      if (lastTool && lastTool.name === event.name) { lastTool.result = event.result; lastTool.status = 'done'; lastTool.collapsed = true; }
+      renderMessages(); break;
+    case 'reply': aiMsg.content = event.content; aiMsg.thinking = false; renderMessages(); break;
+    case 'error': aiMsg.content = (aiMsg.content || '') + `\n\n❌ 错误: ${event.message}`; aiMsg.thinking = false; renderMessages(); break;
+    case 'done': aiMsg.thinking = false; break;
   }
+}
 
-  function showTyping() {
-    const div = document.createElement('div');
-    div.className = 'typing';
-    div.id = 'typingIndicator';
-    div.innerHTML = '<span></span><span></span><span></span>';
-    chatContainer.appendChild(div);
-    chatContainer.scrollTop = chatContainer.scrollHeight;
+function sendQuick(text) { document.getElementById('userInput').value = text; sendMessage(); }
+function handleKey(e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } }
+function autoResize(el) { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 120) + 'px'; }
+function toggleSidebar() { document.getElementById('sidebar').classList.toggle('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); }
+
+async function checkHealth() {
+  try {
+    const resp = await fetch('/agent/health');
+    const data = await resp.json();
+    const dot = document.getElementById('healthDot');
+    const text = document.getElementById('healthText');
+    if (data.llm_available) { dot.className = 'health-dot'; text.textContent = `${data.llm_model} 在线`; }
+    else { dot.className = 'health-dot degraded'; text.textContent = `${data.llm_model} 未连接`; }
+  } catch {
+    document.getElementById('healthDot').className = 'health-dot down';
+    document.getElementById('healthText').textContent = '服务离线';
   }
-
-  function hideTyping() {
-    const el = document.getElementById('typingIndicator');
-    if (el) el.remove();
-  }
-
-  // 简单的 Markdown 渲染（表格、标题、列表、粗体、代码）
-  function renderMarkdown(text) {
-    let html = text
-      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/`(.+?)`/g, '<code>$1</code>')
-      .replace(/^### (.+)$/gm, '<h3>$1</h3>')
-      .replace(/^## (.+)$/gm, '<h3>$1</h3>')
-      .replace(/^- (.+)$/gm, '• $1')
-      .replace(/\n/g, '<br>');
-    return html;
-  }
-
-  async function sendMessage() {
-    const message = messageInput.value.trim();
-    if (!message) return;
-
-    const sessionId = sessionIdInput.value.trim() || 'user1';
-    addMessage('user', message);
-    messageInput.value = '';
-    sendBtn.disabled = true;
-    showTyping();
-
-    try {
-      const resp = await fetch('/agent/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session_id: sessionId, message })
-      });
-      const data = await resp.json();
-      hideTyping();
-      addMessage('assistant', renderMarkdown(data.reply));
-    } catch (err) {
-      hideTyping();
-      addMessage('assistant', `❌ 请求失败: ${err.message}<br>请确认 GreenConcierge 服务已启动。`);
+}
+function loadChatHistory() {
+  fetch('/agent/sessions').then(r => r.json()).then(data => {
+    if (data.sessions && data.sessions.length > 0) {
+      data.sessions.forEach(sid => { if (!sessions[sid]) sessions[sid] = { title: sid.slice(0, 20), created: Date.now(), messages: [] }; });
+      saveSessions(); renderSessionList();
     }
-    sendBtn.disabled = false;
-    messageInput.focus();
-  }
-
-  async function resetSession() {
-    const sessionId = sessionIdInput.value.trim() || 'user1';
-    try {
-      await fetch('/agent/reset', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session_id: sessionId })
-      });
-      chatContainer.innerHTML = '';
-      addMessage('assistant', '对话已重置。有什么可以帮你的？');
-    } catch (err) {
-      alert('重置失败: ' + err.message);
-    }
-  }
-
-  messageInput.focus();
+  }).catch(() => {});
+  renderMessages();
+}
 </script>
 </body>
 </html>

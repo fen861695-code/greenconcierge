@@ -584,15 +584,18 @@ class Message:
 - [ ] 简单聊天测试页面（HTML）
 - [ ] 单元测试
 
-### P2：自主执行
+### P2：自主执行（当前 v0.3.0）
 
-- [ ] SQLite 持久化（对话历史、用户偏好）
-- [ ] 批量任务支持（CSV 上传 + 自动拆分）
-- [ ] WebSocket/SSE 进度推送
-- [ ] 异常重试和降级
-- [ ] 用户偏好学习（价格敏感/质量优先/能耗敏感）
-- [ ] 历史订单查询
-- [ ] 多模型试跑对比
+- [x] SQLite 持久化（对话历史、用户偏好）
+- [x] 批量任务支持（item_count 参数）
+- [x] SSE 流式输出（工具调用实时展示）
+- [x] 异常重试和降级（网络异常友好提示）
+- [x] 用户偏好学习（价格敏感/质量优先/能耗敏感）
+- [x] 历史订单查询
+- [x] 多模型试跑对比
+- [x] 取消订单
+- [x] 消费统计（总花费/能耗/碳排）
+- [x] 聊天页面升级（深色主题+会话管理+工具可视化）
 
 ### P3：智能调度
 
@@ -611,17 +614,23 @@ greenconcierge/
 ├── BUILD_GUIDE.md          # 本文档（搭建大纲）
 ├── README.md               # 使用说明
 ├── requirements.txt        # Python 依赖
-├── .env.example            # 配置模板
-├── src/
-│   └── greenconcierge/
-│       ├── __init__.py     # 版本
-│       ├── main.py         # FastAPI 入口
-│       ├── config.py       # 配置
-│       ├── llm.py          # LLM 客户端
-│       ├── tools.py        # GreenFlex 工具集
-│       ├── agent.py        # Agent 核心循环
-│       ├── memory.py       # 对话记忆
-│       └── schemas.py      # API 模型
+├── .env / .env.example     # 配置
+├── __init__.py             # 包版本
+├── data/                   # 运行时数据（自动创建）
+│   ├── conversations.db    # SQLite 对话历史
+│   └── preferences.json    # 用户偏好
+├── src/greenconcierge/
+│   ├── __init__.py         # 版本号
+│   ├── main.py             # FastAPI 入口（含 SSE 流式端点）
+│   ├── config.py           # 配置
+│   ├── llm.py              # LLM 客户端（OpenAI 兼容）
+│   ├── tools.py            # GreenFlex 工具集（12个工具）
+│   ├── agent.py            # Agent 核心循环（含 chat_stream 流式）
+│   ├── memory.py           # 对话记忆（SQLite 持久化）
+│   ├── preference.py       # 用户偏好存储（JSON）
+│   ├── schemas.py          # API 模型
+│   └── static/
+│       └── index.html      # 聊天页面（深色主题+会话管理）
 └── tests/                  # 测试（待写）
 ```
 
@@ -663,6 +672,223 @@ curl -X POST http://127.0.0.1:8001/agent/chat \
 ---
 
 ## 更新日志
+
+### v0.3.0 (2026-08-14) — 流式输出 + SQLite 持久化 + 新工具 + 前端升级
+
+> 本次升级是 GreenConcierge 从"能用"到"好用"的关键迭代，核心目标：**实时反馈**、**数据不丢**、**功能更全**、**界面更专业**。
+
+---
+
+#### 一、新增两个工具（tools.py）
+
+**1. cancel_order — 取消订单**
+- **搭建思路**：GreenFlex 后端已有 `POST /api/v1/orders/{order_id}/cancel` 端点，只需在 tools.py 中封装一层
+- **实现步骤**：
+  1. 在 `GreenFlexTools` 类中新增 `async def cancel_order(self, order_id: str)` 方法
+  2. 调用 `self._post(f"/api/v1/orders/{order_id}/cancel", {})`
+  3. 在 `get_tool_definitions()` 中添加工具定义，描述触发时机（"取消订单"、"不要了"、"停止任务"）
+  4. 在 `execute()` 的 `tool_map` 中注册 `"cancel_order": self.cancel_order`
+- **安全考虑**：取消订单是有副作用操作，提示词层要求"取消前需确认"，后续可加代码层校验
+
+**2. get_usage_stats — 消费统计**
+- **搭建思路**：GreenFlex 没有专门的统计端点，基于订单列表数据在 agent 侧聚合计算
+- **实现步骤**：
+  1. 调用 `GET /api/v1/orders?limit=100` 获取最近 100 条订单
+  2. 遍历订单，累加 `total_price_rmb`、`total_energy_wh`、`total_carbon_g`
+  3. 按状态计数：completed / running / failed
+  4. 计算平均单价 = 总花费 / 订单数
+  5. 返回结构化统计结果
+- **为什么不调专门端点**：GreenFlex 后端暂无统计 API，agent 侧聚合更灵活，后续可迁移到后端
+- **工具数量**：10 → **12 个**
+
+---
+
+#### 二、流式输出 SSE（agent.py + main.py）
+
+**为什么需要流式**：
+- 原 `chat()` 是同步阻塞，用户发消息后要等所有工具调用+LLM回复完成才看到结果
+- 复杂任务可能调用 2-3 个工具，等待 10-30 秒，用户体验差
+- 流式输出让用户实时看到"正在分析→正在调用工具→工具返回→生成回复"的全过程
+
+**搭建步骤**：
+
+**Step 1：agent.py 新增 `chat_stream()` 异步生成器**
+```python
+async def chat_stream(self, session_id: str, message: str):
+    # yield 事件类型：
+    #   thinking    — agent 正在调用 LLM
+    #   tool_call   — 即将调用工具（含 name, arguments）
+    #   tool_result — 工具返回结果（含 name, result，截断2000字符）
+    #   reply       — 最终文本回复
+    #   error       — 发生错误
+    #   done        — 流程结束
+```
+- 核心逻辑：在原 `chat()` 的 for 循环中，每个关键节点 `yield` 一个事件
+- 工具调用前 yield `tool_call`，工具返回后 yield `tool_result`
+- LLM 返回文本后 yield `reply`，最后 yield `done`
+- 原 `chat()` 方法改为内部复用 `chat_stream()`，提取 `reply` 事件返回（保持向后兼容）
+
+**Step 2：main.py 新增 SSE 端点**
+```python
+@app.post("/agent/chat/stream")
+async def chat_stream(req: ChatRequest):
+    async def event_generator():
+        async for event in _agent.chat_stream(req.session_id, req.message):
+            yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",  # 禁用 Nginx 缓冲
+        },
+    )
+```
+- 使用 FastAPI 的 `StreamingResponse`，媒体类型 `text/event-stream`
+- 关键响应头：`X-Accel-Buffering: no` 防止反向代理缓冲 SSE
+- 新增 `GET /agent/sessions` 端点，列出所有活跃会话 ID（供前端恢复历史会话）
+
+**Step 3：前端 SSE 接收（index.html）**
+- 使用 `fetch` + `ReadableStream` 读取 SSE 流（比 EventSource 更灵活，支持 POST）
+- 按 `\n\n` 分割事件，解析 `data: ` 前缀后的 JSON
+- 根据事件类型更新 UI：thinking→显示动画，tool_call→添加工具卡片，tool_result→更新卡片状态，reply→渲染文本
+
+---
+
+#### 三、对话历史 SQLite 持久化（memory.py）
+
+**为什么需要持久化**：
+- 原记忆层是纯内存 `defaultdict`，服务重启后所有对话历史丢失
+- 用户偏好、会话上下文无法跨会话保留
+- SQLite 是 Python 内置模块（`import sqlite3`），无需额外依赖
+
+**搭建步骤**：
+
+**Step 1：数据库设计**
+- 路径：`data/conversations.db`（相对于项目根目录，即 `greenconcierge/data/conversations.db`）
+- 表结构：
+  ```sql
+  CREATE TABLE IF NOT EXISTS messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id TEXT NOT NULL,
+      role TEXT NOT NULL,           -- user / assistant / tool / system
+      content TEXT,
+      tool_call_id TEXT,
+      name TEXT,
+      tool_calls_json TEXT,         -- 工具调用的 JSON 序列化
+      timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_session ON messages(session_id);
+  ```
+
+**Step 2：内存 + SQLite 双写策略**
+- **读走内存**：`get_messages()` 直接从内存 dict 取，速度快
+- **写同时落盘**：每次 `add()` / `add_raw()` 调用 `_persist()` 写入 SQLite
+- **启动时加载**：`__init__` 中调用 `_init_db()` 建表 + `_load_from_db()` 把所有历史加载到内存
+- **降级处理**：SQLite 初始化失败（如目录不可写）时自动降级为纯内存模式，打印警告，不中断服务
+
+**Step 3：新增方法**
+- `get_recent_summary(session_id)`：返回最近用户消息前 50 字符，用于会话列表标题
+- `clear(session_id)`：同时删除内存和 SQLite 记录
+
+**参数限制**：
+- 单条消息最大 4000 字符，超出截断（防止 LLM 上下文溢出）
+- 每会话最大 10 轮（20 条消息 + 4 条工具消息），超出删除最早的
+
+---
+
+#### 四、聊天页面全面升级（static/index.html）
+
+**从 9KB 基础页面 → 功能完整的单页应用**
+
+**1. 深色主题设计**
+- CSS 变量定义配色体系：`--bg`、`--bg-secondary`、`--accent`（绿色 #4ade80）等
+- 绿色主色调呼应"绿色推理"定位
+- 自定义滚动条样式
+
+**2. 侧边栏会话管理**
+- 新建对话按钮（绿色描边样式）
+- 会话列表按创建时间倒序，显示会话标题（首条消息前 20 字符）
+- 当前会话高亮
+- 底部健康状态指示器：LLM 在线（绿点）/ 未连接（黄点）/ 服务离线（红点），每 30 秒刷新
+- 移动端侧边栏抽屉式，汉堡菜单按钮切换
+
+**3. SSE 流式渲染**
+- "思考中..."三点跳动动画（CSS @keyframes bounce）
+- 工具调用卡片实时出现：执行中（蓝色标签）→ 完成（绿色标签）
+- 完成后工具卡片默认折叠，点击展开查看参数和结果详情
+
+**4. 工具调用可视化**
+- 每个工具调用显示为可折叠卡片
+- 工具名中文映射（TOOL_NAMES 字典）：analyze_task=分析任务, submit_order=提交订单, get_usage_stats=消费统计 等
+- 显示工具参数（JSON 格式化）和返回结果（截断显示）
+- 等宽字体展示，专业感强
+
+**5. Markdown 渲染**
+- 使用 marked.js CDN（`https://cdn.jsdelivr.net/npm/marked/marked.min.js`）
+- 支持表格、代码块、列表、粗体等完整 Markdown 语法
+- 代码块深色背景，等宽字体
+
+**6. 欢迎页 + 快捷指令**
+- 首次进入显示欢迎页，4 个功能卡片快捷入口（文本分类、代码生成、查看模型、消费统计）
+- 输入框上方快捷指令栏：分类任务、模型对比、能耗查询、我的偏好
+
+**7. 本地存储**
+- 会话列表和当前会话 ID 存 localStorage（`gc_sessions`、`gc_session`）
+- 刷新页面后恢复会话列表和当前对话
+- 启动时调用 `/agent/sessions` 拉取后端历史会话 ID 合并到本地
+
+**8. 交互细节**
+- 输入框自动高度调整（最高 120px）
+- Enter 发送，Shift+Enter 换行
+- 发送中禁用按钮，防止重复提交
+- 消息气泡圆角设计，用户消息右对齐，AI 消息左对齐
+
+---
+
+#### 五、增强错误处理和降级（tools.py）
+
+**问题**：原 `_post()` / `_get()` 只处理 HTTP 状态码错误，网络连接失败（GreenFlex 未启动）时会抛出 `httpx.ConnectError` 异常，导致 agent 流程中断
+
+**解决方案**：在 `_post()` / `_get()` 中增加 try-except，捕获三类异常：
+- `httpx.ConnectError` → 返回 `{"error": "连接失败", "detail": "无法连接到 GreenFlex 后端..."}`
+- `httpx.TimeoutException` → 返回 `{"error": "请求超时", "detail": "..."}`
+- `Exception`（兜底）→ 返回 `{"error": "请求异常", "detail": str(e)[:500]}`
+
+**效果**：GreenFlex 不可用时，agent 收到结构化错误信息，用自然语言告诉用户"后端服务未启动，请检查 GreenFlex 是否在运行"，而不是抛出 500 错误
+
+---
+
+#### 六、系统提示词优化（agent.py）
+
+- 新增"取消订单也需确认"规则
+- 新增"工具使用说明"章节，逐一说明 12 个工具的触发时机
+- 职责清单新增：取消订单、消费统计
+- 提示词结构：你的职责 / 重要规则 / 工具使用说明 / 典型对话流程
+
+---
+
+#### 七、版本与文件变更
+
+**版本号**：v0.2.0 → **v0.3.0**
+
+**修改文件**：
+| 文件 | 变更 |
+|------|------|
+| `tools.py` | 新增 cancel_order、get_usage_stats 方法+工具定义+注册；增强 _post/_get 错误处理 |
+| `agent.py` | 重写：新增 chat_stream 流式方法；chat() 改为复用流式；优化 SYSTEM_PROMPT |
+| `main.py` | 新增 /agent/chat/stream 流式端点；新增 /agent/sessions 会话列表端点 |
+| `memory.py` | 重写：新增 SQLite 持久化（_init_db, _load_from_db, _persist）；新增 get_recent_summary |
+| `static/index.html` | 完全重写：深色主题+侧边栏+SSE流式+工具可视化+Markdown+响应式 |
+| `__init__.py` | 版本号 0.2.0 → 0.3.0 |
+
+**新增运行时目录**：
+- `data/` — 存放 conversations.db 和 preferences.json（首次运行自动创建）
+
+**依赖变更**：无新增（SQLite 是 Python 内置模块）
+
+---
 
 ### v0.2.0 (2026-08-14) — P2 功能 + 聊天页面
 

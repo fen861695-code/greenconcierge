@@ -15,6 +15,7 @@ venv/
 # 运行时
 *.db
 *.sqlite*
+data/
 logs/
 *.log
 

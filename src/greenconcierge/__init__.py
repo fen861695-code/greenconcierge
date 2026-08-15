@@ -1,2 +1,2 @@
-"""GreenConcierge — 绿色推理管家 (P2: 对话式推荐 + 偏好记忆 + 批量任务)."""
-__version__ = "0.2.0"
+"""GreenConcierge — 绿色推理管家 (v0.3.0: 流式输出 + SQLite持久化 + 12工具 + 深色前端)."""
+__version__ = "0.3.0"

@@ -19,6 +19,7 @@ import httpx
 
 from .config import settings
 from .preference import PreferenceStore
+from .rag_engine import get_retriever
 
 logger = logging.getLogger(__name__)
 
@@ -41,18 +42,41 @@ class GreenFlexTools:
         self.current_session_id: str = "default"
 
     async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=60) as client:
-            resp = await client.post(f"{self._base_url}{path}", json=body)
-            if resp.status_code >= 400:
-                return {"error": f"HTTP {resp.status_code}", "detail": resp.text[:500]}
-            return resp.json()
+        try:
+            async with httpx.AsyncClient(timeout=60) as client:
+                resp = await client.post(f"{self._base_url}{path}", json=body)
+                if resp.status_code >= 400:
+                    return {"error": f"HTTP {resp.status_code}", "detail": resp.text[:500]}
+                return resp.json()
+        except httpx.ConnectError:
+            return {"error": "连接失败", "detail": f"无法连接到 GreenFlex 后端 ({self._base_url})，请确认服务已启动"}
+        except httpx.TimeoutException:
+            return {"error": "请求超时", "detail": "GreenFlex 后端响应超时，请稍后重试"}
+        except Exception as e:
+            return {"error": "请求异常", "detail": str(e)[:500]}
 
     async def _get(self, path: str) -> dict[str, Any] | list[Any]:
-        async with httpx.AsyncClient(timeout=30) as client:
-            resp = await client.get(f"{self._base_url}{path}")
-            if resp.status_code >= 400:
-                return {"error": f"HTTP {resp.status_code}", "detail": resp.text[:500]}
-            return resp.json()
+        try:
+            async with httpx.AsyncClient(timeout=30) as client:
+                resp = await client.get(f"{self._base_url}{path}")
+                if resp.status_code >= 400:
+                    return {"error": f"HTTP {resp.status_code}", "detail": resp.text[:500]}
+                return resp.json()
+        except httpx.ConnectError:
+            return {"error": "连接失败", "detail": f"无法连接到 GreenFlex 后端 ({self._base_url})，请确认服务已启动"}
+        except httpx.TimeoutException:
+            return {"error": "请求超时", "detail": "GreenFlex 后端响应超时，请稍后重试"}
+        except Exception as e:
+            return {"error": "请求异常", "detail": str(e)[:500]}
+
+    async def check_health(self) -> bool:
+        """检查 GreenFlex 后端是否在线。轻量探测，超时 3 秒。"""
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                resp = await client.get(f"{self._base_url}/api/v1/models")
+                return resp.status_code < 500
+        except Exception:
+            return False
 
     # ---- 工具实现 ----
 
@@ -147,22 +171,29 @@ class GreenFlexTools:
         }
 
     async def list_models(self) -> dict[str, Any]:
-        """列出所有可用的本地模型及其规格。"""
+        """列出所有模型及其规格（含可用/不可用状态）。"""
         result = await self._get("/api/v1/models")
         if isinstance(result, dict) and "error" in result:
             return result
         models = []
         for m in result:
-            if m.get("available"):
-                models.append({
-                    "id": m["id"],
-                    "name": m.get("display_name", m["id"]),
-                    "tier": m.get("tier"),
-                    "params": m.get("parameter_b"),
-                    "context_limit": m.get("context_limit"),
-                    "speed": m.get("estimated_tokens_per_second"),
-                })
-        return {"available_models": models}
+            models.append({
+                "id": m["id"],
+                "name": m.get("display_name", m["id"]),
+                "tier": m.get("tier"),
+                "params": m.get("parameter_b"),
+                "context_limit": m.get("context_limit"),
+                "speed": m.get("estimated_tokens_per_second"),
+                "available": m.get("available", False),
+                "status": m.get("availability_detail", ""),
+                "is_cloud_model": m.get("is_cloud_model", False),
+            })
+        available_count = sum(1 for m in models if m["available"])
+        return {
+            "total_models": len(models),
+            "available_count": available_count,
+            "models": models,
+        }
 
     async def get_energy_status(self) -> dict[str, Any]:
         """查询当前电网碳强度和电价。"""
@@ -227,6 +258,34 @@ class GreenFlexTools:
             return {"orders": simplified, "total": len(result)}
         return result
 
+    async def cancel_order(self, order_id: str) -> dict[str, Any]:
+        """取消待执行的订单。"""
+        return await self._post(f"/api/v1/orders/{order_id}/cancel", {})
+
+    async def get_usage_stats(self, days: int = 7) -> dict[str, Any]:
+        """统计近期消费：总花费、总能耗、总碳排、任务数。"""
+        result = await self._get(f"/api/v1/orders?limit=100")
+        if isinstance(result, dict) and "error" in result:
+            return result
+        orders = result if isinstance(result, list) else result.get("orders", [])
+        total_price = sum(o.get("total_price_rmb", 0) or 0 for o in orders)
+        total_energy = sum(o.get("total_energy_wh", 0) or 0 for o in orders)
+        total_carbon = sum(o.get("total_carbon_g", 0) or 0 for o in orders)
+        completed = sum(1 for o in orders if o.get("status") == "completed")
+        failed = sum(1 for o in orders if o.get("status") == "failed")
+        running = sum(1 for o in orders if o.get("status") == "running")
+        return {
+            "period_days": days,
+            "total_orders": len(orders),
+            "completed": completed,
+            "running": running,
+            "failed": failed,
+            "total_spent_rmb": round(total_price, 4),
+            "total_energy_wh": round(total_energy, 2),
+            "total_carbon_g": round(total_carbon, 2),
+            "avg_cost_per_order_rmb": round(total_price / len(orders), 4) if orders else 0,
+        }
+
     async def compare_models(
         self,
         model_ids: list[str],
@@ -254,6 +313,29 @@ class GreenFlexTools:
             except Exception as e:
                 results.append({"model_id": mid, "status": "error", "error": str(e)})
         return {"comparison": results, "prompt": prompt[:200]}
+
+    async def search_knowledge_base(self, query: str, top_k: int = 3) -> dict[str, Any]:
+        """检索AI能耗与碳排放领域知识库。
+        当用户询问PUE/碳强度/能耗计算方法/GPU功耗/行业标准/碳排放公式等概念性问题时调用。
+        注意：查询平台实时数据（当前碳强度、订单状态等）请用 get_energy_status。
+        """
+        retriever = get_retriever()
+        results = retriever.search(query, top_k=top_k)
+        if not results:
+            return {"answer": "知识库中未找到相关内容。", "sources": []}
+        # 精简返回，避免token浪费
+        simplified = []
+        for r in results:
+            simplified.append({
+                "source": r["source"],
+                "score": round(r["score"], 3),
+                "content": r["text"][:800],
+            })
+        return {
+            "query": query,
+            "results": simplified,
+            "result_count": len(simplified),
+        }
 
     # ---- 工具定义（给 LLM 的 function schema）----
 
@@ -434,6 +516,33 @@ class GreenFlexTools:
             {
                 "type": "function",
                 "function": {
+                    "name": "cancel_order",
+                    "description": "取消待执行的订单。当用户说'取消订单'、'不要了'、'停止任务'时调用。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "order_id": {"type": "string", "description": "要取消的订单 ID"},
+                        },
+                        "required": ["order_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_usage_stats",
+                    "description": "统计近期消费情况：总花费、总能耗、总碳排、任务数量。当用户问'我花了多少钱'、'用了多少电'、'消费统计'时调用。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "days": {"type": "integer", "description": "统计天数，默认7天", "default": 7},
+                        },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "compare_models",
                     "description": "同时试跑多个模型，对比输出效果和能耗。当用户说'对比一下这几个模型'、'试试哪个效果好'时调用。",
                     "parameters": {
@@ -451,6 +560,33 @@ class GreenFlexTools:
                     },
                 },
             },
+            {
+                "type": "function",
+                "function": {
+                    "name": "search_knowledge_base",
+                    "description": (
+                        "检索AI能耗与碳排放领域知识库，回答概念性、方法论、行业标准类问题。"
+                        "当用户问PUE是什么、碳排放怎么算、GPU功耗对比、中国电网碳强度、"
+                        "CodeCarbon怎么用、行业报告数据等知识类问题时调用。"
+                        "注意：查询平台实时数据（当前碳强度、订单状态、模型列表）请用对应工具，不要用此工具。"
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {
+                                "type": "string",
+                                "description": "检索关键词或问题",
+                            },
+                            "top_k": {
+                                "type": "integer",
+                                "description": "返回结果数量，默认3",
+                                "default": 3,
+                            },
+                        },
+                        "required": ["query"],
+                    },
+                },
+            },
         ]
 
     async def execute(self, name: str, arguments: dict[str, Any]) -> str:
@@ -465,7 +601,10 @@ class GreenFlexTools:
             "set_preference": self.set_preference,
             "get_preference": self.get_preference,
             "list_orders": self.list_orders,
+            "cancel_order": self.cancel_order,
+            "get_usage_stats": self.get_usage_stats,
             "compare_models": self.compare_models,
+            "search_knowledge_base": self.search_knowledge_base,
         }
         func = tool_map.get(name)
         if not func:

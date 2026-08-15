@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "greenconcierge": {
+      "command": "python3",
+      "args": ["-m", "greenconcierge.mcp_server"],
+      "cwd": "/home/user/.super_doubao/super-doubao-runtime/workspace/greenconcierge",
+      "env": {
+        "PYTHONPATH": "src",
+        "GREENFLEX_API_URL": "http://127.0.0.1:8000"
+      }
+    }
+  }
+}
